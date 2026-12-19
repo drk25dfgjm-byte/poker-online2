@@ -1,1 +1,13 @@
-{"description":"Poker Texas Hold'em con fiches virtuali per amici - PWA installabile","engines":{"node":">=18"},"main":"server.js","name":"poker-amici-online","private":true,"scripts":{"start":"node server.js"},"version":"1.0.0"}
+{
+  "description": "Poker Texas Hold'em con fiches virtuali per amici - PWA installabile, dati permanenti su Upstash Redis",
+  "engines": {
+    "node": ">=18"
+  },
+  "main": "server.js",
+  "name": "poker-amici-online",
+  "private": true,
+  "scripts": {
+    "start": "node server.js"
+  },
+  "version": "1.1.0"
+}

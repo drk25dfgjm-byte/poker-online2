@@ -8,14 +8,73 @@ const crypto = require('crypto');
 
 const PORT = process.env.PORT || 3000;
 const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data.json');
+/* Dati permanenti: Upstash Redis (gratuito) via REST, se configurato su Render.
+   Servono UPSTASH_REDIS_REST_URL e UPSTASH_REDIS_REST_TOKEN.
+   Senza queste variabili si usa data.json locale (solo per test: su Render
+   gratuito il file si azzera a ogni riavvio). */
+const UPSTASH_URL = (process.env.UPSTASH_REDIS_REST_URL || '').trim().replace(/\/+$/, '');
+const UPSTASH_TOKEN = (process.env.UPSTASH_REDIS_REST_TOKEN || '').trim();
+const DB_KEY = process.env.POKER_DB_KEY || 'poker-amici:db:v1';
+const remoteEnabled = Boolean(UPSTASH_URL && UPSTASH_TOKEN);
 
 let db = { users: [], sessions: {}, tables: [], requests: [] };
 try { db = Object.assign(db, JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'))); } catch (e) {}
 let saveTimer = null;
+let remoteReady = !remoteEnabled; // true solo dopo lettura remota riuscita
+let remoteQueue = Promise.resolve();
+
+async function upstash(commandPath, options) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 8000);
+  try {
+    const res = await fetch(UPSTASH_URL + commandPath, Object.assign({}, options, {
+      signal: ctrl.signal,
+      headers: Object.assign({ Authorization: 'Bearer ' + UPSTASH_TOKEN }, (options && options.headers) || {}),
+    }));
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.error) throw new Error('Upstash HTTP ' + res.status + (data.error ? ': ' + data.error : ''));
+    return data.result;
+  } finally { clearTimeout(timer); }
+}
+async function loadRemote() {
+  if (!remoteEnabled) { console.log('Persistenza: data.json locale (nessun database esterno configurato)'); return; }
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const raw = await upstash('/get/' + encodeURIComponent(DB_KEY));
+      if (raw) {
+        const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        if (parsed && Array.isArray(parsed.users)) db = Object.assign({ users: [], sessions: {}, tables: [], requests: [] }, parsed);
+      }
+      remoteReady = true;
+      console.log('Persistenza: Upstash Redis collegato, dati permanenti attivi');
+      if (!raw && db.users.length) save(); // primo avvio: semina il database dai dati locali
+      return;
+    } catch (e) {
+      console.error('Lettura Upstash fallita (tentativo ' + attempt + '/3):', e.message);
+      if (attempt < 3) await new Promise(r => setTimeout(r, 1000 * attempt));
+    }
+  }
+  // Non sovrascrivere mai il database remoto se non siamo riusciti a leggerlo.
+  remoteReady = false;
+  console.error('ATTENZIONE: database esterno non raggiungibile, scritture remote disattivate per questa sessione. Controlla le variabili su Render.');
+}
+function queueRemoteSave(snapshot) {
+  remoteQueue = remoteQueue.then(async () => {
+    try {
+      await upstash('/set/' + encodeURIComponent(DB_KEY), {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+        body: snapshot,
+      });
+    } catch (e) { console.error('Salvataggio Upstash fallito:', e.message); }
+  });
+}
 function save() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
-    try { fs.writeFileSync(DATA_FILE, JSON.stringify(db)); } catch (e) { console.error('save', e.message); }
+    const snapshot = JSON.stringify(db);
+    try { fs.writeFileSync(DATA_FILE, snapshot); } catch (e) { console.error('save locale', e.message); }
+    if (remoteEnabled && remoteReady) queueRemoteSave(snapshot);
   }, 150);
 }
 const id = () => crypto.randomUUID();
@@ -477,4 +536,6 @@ const server = http.createServer((req, res) => {
   res.writeHead(200, { 'Content-Type': entry[1], 'Cache-Control': url.pathname === '/sw.js' ? 'no-cache' : 'no-cache' });
   res.end(entry[0]);
 });
-server.listen(PORT, () => console.log('Poker Amici su http://localhost:' + PORT));
+loadRemote().finally(() => {
+  server.listen(PORT, () => console.log('Poker Amici su http://localhost:' + PORT));
+});

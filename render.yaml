@@ -5,3 +5,10 @@ services:
     plan: free
     buildCommand: npm install
     startCommand: npm start
+    envVars:
+      # Dati permanenti (Upstash Redis gratuito): valori da incollare
+      # a mano nella dashboard Render > Environment. Mai nel codice.
+      - key: UPSTASH_REDIS_REST_URL
+        sync: false
+      - key: UPSTASH_REDIS_REST_TOKEN
+        sync: false

@@ -1,0 +1,1 @@
+{"description":"Poker Texas Hold'em con fiches virtuali per amici - PWA installabile","engines":{"node":">=18"},"main":"server.js","name":"poker-amici-online","private":true,"scripts":{"start":"node server.js"},"version":"1.0.0"}
